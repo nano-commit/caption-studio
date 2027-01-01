@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>nanocommit caption studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 1000'%3E%3Crect width='1000' height='1000' rx='220' fill='%231e3cd7'/%3E%3Cpath fill='%23fff' fill-rule='evenodd' d='M885 230A470 165-35 1 0 115 770A470 165-35 1 0 885 230Z M795 500A295 295 0 1 0 205 500A295 295 0 1 0 795 500Z M625 500A125 125 0 1 0 375 500A125 125 0 1 0 625 500Z'/%3E%3C/svg%3E">
+<style>
+:root{--ink:#0b0d28;--blue:#1e3cd7;--line:#dfe3f5;--card:#ffffffee;--mute:#626783}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.55 "Segoe UI",system-ui,sans-serif;color:var(--ink);min-height:100vh;
+ background:radial-gradient(60% 45% at 100% 0%,#3250e0 0%,transparent 70%),radial-gradient(55% 45% at 0% 100%,#6d8cff 0%,transparent 70%),#eef2ff;background-attachment:fixed}
+main{max-width:860px;margin:0 auto;padding:24px 16px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+header svg{width:46px;height:34px}
+h1{font-size:24px;margin:0}
+h2{font-size:17px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid #fff;border-radius:20px;padding:20px;margin-bottom:16px;box-shadow:0 10px 30px #23347a1f}
+label{display:block;font-weight:600;font-size:14px;margin-bottom:4px}
+input,select,textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#fff;color:inherit}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+#drop{display:block;border:2px dashed #9dabee;border-radius:16px;padding:28px 16px;text-align:center;cursor:pointer;font-weight:500}
+#drop.over{background:#e4e9ff}
+#drop input{display:none}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:10px 18px;cursor:pointer;background:var(--blue);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+button.small{padding:4px 12px;font-size:13px;background:#e7ebff;color:var(--blue)}
+#go{width:100%;padding:14px;margin-top:14px}
+#status{min-height:24px;margin-top:10px;color:var(--mute)}
+#status.err{color:#b3202a;font-weight:600}
+.item{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px;background:#fff}
+.item .head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-weight:600;font-size:14px}
+.item pre{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit}
+.chips span{display:inline-block;background:#e7ebff;color:var(--blue);border-radius:99px;padding:3px 12px;margin:0 6px 6px 0;font-size:14px}
+.note{font-size:13px;color:var(--mute)}
+a{color:var(--blue)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <svg viewBox="100 190 800 620" aria-hidden="true"><path fill="#1e3cd7" fill-rule="evenodd" d="M885 230A470 135-35 1 0 115 770A470 135-35 1 0 885 230Z M765 500A265 265 0 1 0 235 500A265 265 0 1 0 765 500Z M605 500A105 105 0 1 0 395 500A105 105 0 1 0 605 500Z"/></svg>
+ <h1>nanocommit caption studio</h1>
+</header>
+
+<section class="card" id="keyCard">
+ <h2>Your free Gemini API key</h2>
+ <p class="note">Create one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and paste it here. It is saved only in this browser and sent only to Google. Do not turn on billing if you want to stay on the free plan.</p>
+ <div class="row"><input id="key" type="password" placeholder="Paste your API key" autocomplete="off"><button id="save">Save key</button></div>
+</section>
+
+<section class="card">
+ <label id="drop"><input id="file" type="file" accept="video/*"><span id="fileName">Tap to choose your video, or drop it here</span></label>
+ <div class="row" style="margin-top:14px">
+  <div><label for="lang">Caption language</label><select id="lang"><option>Hinglish (Hindi in Roman letters)</option><option>English</option><option>Hindi (Devanagari)</option><option>Gujarati</option></select></div>
+  <div><label for="tone">Tone</label><select id="tone"><option>Expert but friendly</option><option>Simple and educational</option><option>Bold and curious</option></select></div>
+ </div>
+ <div style="margin-top:12px"><label for="extra">Anything to mention? (optional)</label><textarea id="extra" rows="2" placeholder="e.g. part 2 of my AI coding series"></textarea></div>
+ <button id="go" disabled>Analyse video</button>
+ <div id="status" role="status"></div>
+ <p class="note">Your browser takes a few frames and the audio from the video and sends them to Google's Gemini. On the free plan Google may use what you send to improve its products, so do not upload private material.</p>
+</section>
+
+<div id="out" hidden></div>
+<button id="key2" class="small">Change API key</button>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const API = "https://generativelanguage.googleapis.com/v1beta/";
+let video = null;
+const store = {get(){try{return localStorage.getItem("gkey")||""}catch{return ""}},set(v){try{localStorage.setItem("gkey",v)}catch{}}};
+let apiKey = store.get();
+
+function refresh(){ $("keyCard").hidden = !!apiKey; $("key2").hidden = !apiKey; $("go").disabled = !(apiKey && video); }
+function say(text, bad){ $("status").textContent = text; $("status").className = bad ? "err" : ""; }
+$("save").onclick = () => { apiKey = $("key").value.trim(); store.set(apiKey); $("key").value = ""; refresh(); };
+$("key2").onclick = () => { apiKey = ""; store.set(""); refresh(); };
+
+function pick(f){
+  if(!f) return;
+  if(!f.type.startsWith("video/")) return say("That file is not a video.", true);
+  video = f; $("fileName").textContent = f.name + " (" + (f.size/1048576).toFixed(1) + " MB)"; say(""); refresh();
+}
+$("file").onchange = e => pick(e.target.files[0]);
+["dragover","dragleave","drop"].forEach(n => $("drop").addEventListener(n, e => {
+  e.preventDefault(); $("drop").classList.toggle("over", n === "dragover"); if(n === "drop") pick(e.dataTransfer.files[0]);
+}));
+
+const once = (el, ok) => new Promise((res, rej) => {
+  const t = setTimeout(() => rej(new Error("The browser could not read this video. Try an MP4 (H.264) file.")), 20000);
+  el.addEventListener(ok, () => { clearTimeout(t); res(); }, {once:true});
+  el.addEventListener("error", () => { clearTimeout(t); rej(new Error("The browser could not open this video. Try an MP4 (H.264) file.")); }, {once:true});
+});
+
+async function frames(file){
+  const v = document.createElement("video"), url = URL.createObjectURL(file);
+  v.muted = true; v.playsInline = true; v.preload = "auto";
+  try{
+    const ready = once(v, "loadeddata"); v.src = url; await ready;
+    if(v.duration > 600) throw new Error("Use a video shorter than 10 minutes.");
+    const n = Math.min(16, Math.max(6, Math.ceil(v.duration / 4)));
+    const c = document.createElement("canvas"), k = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
+    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+    const out = [], times = [0.05, 1, 2, 3].filter(t => t < v.duration);
+    const opening = times.length;
+    for(let i = 0; i < n; i++) times.push(v.duration * (i + .5) / n);
+    for(const t of times){
+      const seeked = once(v, "seeked"); v.currentTime = t; await seeked;
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      out.push(c.toDataURL("image/jpeg", .7).split(",")[1]);
+    }
+    return {pics: out, opening, seconds: Math.round(v.duration)};
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/* audio track -> 16 kHz mono WAV, small enough to send */
+async function audio(file){
+  const ctx = new AudioContext();
+  let buf;
+  try{ buf = await ctx.decodeAudioData(await file.arrayBuffer()); }
+  catch{ return null; }
+  finally{ ctx.close(); }
+  const rate = 16000, off = new OfflineAudioContext(1, Math.ceil(buf.duration * rate), rate);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  const dv = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const word = (o, s) => [...s].forEach((ch, i) => dv.setUint8(o + i, ch.charCodeAt(0)));
+  word(0,"RIFF"); dv.setUint32(4, 36 + pcm.length*2, true); word(8,"WAVEfmt "); dv.setUint32(16,16,true);
+  dv.setUint16(20,1,true); dv.setUint16(22,1,true); dv.setUint32(24,rate,true); dv.setUint32(28,rate*2,true);
+  dv.setUint16(32,2,true); dv.setUint16(34,16,true); word(36,"data"); dv.setUint32(40,pcm.length*2,true);
+  for(let i = 0; i < pcm.length; i++) dv.setInt16(44 + i*2, Math.max(-1, Math.min(1, pcm[i])) * 32767, true);
+  return new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result.split(",")[1]); r.readAsDataURL(new Blob([dv])); });
+}
+
+async function call(path, body){
+  const r = await fetch(API + path, {method: body ? "POST" : "GET", headers: {"x-goog-api-key": apiKey, "Content-Type": "application/json"}, body: body && JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if(!r.ok){ const e = new Error(j.error?.message || "Request failed (" + r.status + ")"); e.status = r.status; throw e; }
+  return j;
+}
+
+/* Model names change over time, so ask Google which Flash models exist and try the newest first */
+async function models(){
+  const j = await call("models?pageSize=200");
+  const ver = n => parseFloat((n.match(/gemini-(\d+(\.\d+)?)/) || [0,0])[1]);
+  const list = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map(m => m.name).filter(n => /gemini-[\d.]+-flash(-lite)?(-preview[\w-]*)?$/.test(n));
+  list.sort((a, b) => ver(b) - ver(a) || /lite|preview/.test(a) - /lite|preview/.test(b));
+  if(!list.length) throw new Error("No Gemini Flash model is available for this key.");
+  return list.slice(0, 5);
+}
+
+function prompt(hasAudio, clip){
+  return `You are a social media strategist for "nanocommit", a channel about software development and online safety.
+The video is ${clip.seconds} seconds long. The first ${clip.opening} images are its first three seconds; the rest are spread over the whole video. Study them${hasAudio ? " and listen to the audio" : ". This video has no audio"}. Base everything only on what is really in the video; never invent facts, numbers or claims.
+Write captions and titles in ${$("lang").value}. Tone: ${$("tone").value}; it must sound knowledgeable, never cheap or clickbait.
+Extra note from the creator: ${$("extra").value || "none"}.
+Hashtags must be specific to this video, mixing niche and broader ones. You cannot see live trends, so do not claim any tag is trending.
+Also review the video honestly to help it reach more people: judge the opening, the pace, the on-screen text and the ending. Give concrete changes, not praise. The score is your opinion, not a prediction of views.
+Return only JSON of this shape:
+{"review":{"hook_score":"number from 1 to 10 for the first three seconds","hook_reason":"one sentence","stronger_hooks":["3 opening lines to say or show"],"fixes":["3 to 5 specific changes, most important first"],"cover_text":"2 to 5 words for the cover or thumbnail","pinned_comment":"a question that invites replies"},
+"summary":"2 sentences on what the video is about","spoken":"main points said in the audio, or empty",
+"keywords":["10 to 15 search keywords"],
+"instagram":{"hook":"first line, under 12 words","captions":["3 different captions, each with a call to action, without hashtags"],"hashtags":["12 to 15 hashtags"]},
+"youtube":{"titles":["3 titles under 70 characters"],"description":"description of 80 to 150 words","hashtags":["3 to 5 hashtags for the description"],"tags":["15 search tags without #"]}}`;
+}
+
+function el(tag, text, cls){ const e = document.createElement(tag); if(text) e.textContent = text; if(cls) e.className = cls; return e; }
+function card(title){ const c = el("section", "", "card"); c.append(el("h2", title)); $("out").append(c); return c; }
+function item(parent, label, text){
+  const box = el("div", "", "item"), head = el("div", "", "head"), b = el("button", "Copy", "small");
+  b.onclick = async () => { try{ await navigator.clipboard.writeText(text); b.textContent = "Copied"; }catch{ b.textContent = "Select and copy"; } setTimeout(() => b.textContent = "Copy", 1500); };
+  head.append(el("span", label), b); box.append(head, el("pre", text)); parent.append(box);
+}
+const list = a => Array.isArray(a) ? a.filter(x => typeof x === "string" && x.trim()) : [];
+const tags = a => list(a).map(t => "#" + t.replace(/[#\s]/g, "")).join(" ");
+
+/* live numbers come from the platforms themselves: one tap per keyword */
+function trends(d){
+  const c = card("Check what is trending now");
+  c.append(el("p", "These open live searches. If you find a strong topic, type it into \"Anything to mention?\" and analyse again.", "note"));
+  const link = (row, text, url) => { const a = el("a", text); a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.style.marginRight = "14px"; row.append(a); };
+  list(d.keywords).slice(0, 6).forEach(k => {
+    const row = el("div", "", "item"), q = encodeURIComponent(k);
+    row.append(el("div", k, "head"));
+    link(row, "Google Trends", "https://trends.google.com/trends/explore?date=now%207-d&geo=IN&q=" + q);
+    link(row, "YouTube this week", "https://www.youtube.com/results?search_query=" + q + "&sp=EgIIAw%253D%253D");
+    link(row, "Instagram tag", "https://www.instagram.com/explore/tags/" + encodeURIComponent(k.toLowerCase().replace(/[^\p{L}\p{N}_]/gu, "")) + "/");
+    c.append(row);
+  });
+}
+
+function show(d){
+  $("out").replaceChildren(); $("out").hidden = false;
+  const a = card("What the video is about"); a.append(el("p", d.summary || ""));
+  if(d.spoken) a.append(el("p", "Said in the video: " + d.spoken, "note"));
+  const chips = el("div", "", "chips"); list(d.keywords).forEach(k => chips.append(el("span", k))); a.append(chips);
+  const r = d.review || {}, rv = card("Make it stronger before posting");
+  rv.append(el("p", "Opening score: " + (r.hook_score || "?") + "/10. " + (r.hook_reason || "")));
+  list(r.stronger_hooks).forEach((h, n) => item(rv, "Stronger opening " + (n+1), h));
+  if(list(r.fixes).length){ const ol = el("ol"); list(r.fixes).forEach(f => ol.append(el("li", f))); rv.append(el("h2", "What to change"), ol); }
+  if(r.cover_text) item(rv, "Cover / thumbnail text", r.cover_text);
+  if(r.pinned_comment) item(rv, "Comment to pin", r.pinned_comment);
+  trends(d);
+  const ig = card("Instagram"), i = d.instagram || {};
+  if(i.hook) item(ig, "Hook (first line or cover text)", i.hook);
+  list(i.captions).forEach((c, n) => item(ig, "Caption " + (n+1) + " with hashtags", c + "\n\n" + tags(i.hashtags)));
+  item(ig, "Hashtags only", tags(i.hashtags));
+  const yt = card("YouTube"), y = d.youtube || {};
+  list(y.titles).forEach((t, n) => item(yt, "Title " + (n+1), t));
+  item(yt, "Description", (y.description || "") + "\n\n" + tags(y.hashtags));
+  item(yt, "Tags (paste into the Tags box)", list(y.tags).join(", "));
+}
+
+$("go").onclick = async () => {
+  $("go").disabled = true; $("out").hidden = true;
+  try{
+    say("Taking frames from the video..."); const clip = await frames(video);
+    say("Reading the audio..."); const wav = await audio(video);
+    const parts = [{text: prompt(!!wav, clip)}, ...clip.pics.map(data => ({inline_data: {mime_type: "image/jpeg", data}}))];
+    if(wav) parts.push({inline_data: {mime_type: "audio/wav", data: wav}});
+    say("Analysing with Gemini. This can take up to a minute...");
+    let answer, failure;
+    for(const m of await models()){
+      try{ answer = await call(m + ":generateContent", {contents: [{parts}], generationConfig: {responseMimeType: "application/json"}}); break; }
+      catch(e){ failure = e; if(![403,404,429,500,503].includes(e.status)) throw e; }
+    }
+    if(!answer) throw failure;
+    const text = (answer.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+    let data; try{ data = JSON.parse(text.replace(/^```(json)?|```$/g, "").trim()); }catch{ throw new Error("The answer was incomplete. Press Analyse again."); }
+    show(data);
+    say(wav ? "Done. Check the text before you post." : "Done, but no audio was found, so only the picture was analysed.");
+  }catch(e){
+    say(e.status === 429 ? "Free limit reached for now. Wait a minute, or try again tomorrow." : e.message, true);
+  }finally{ refresh(); }
+};
+refresh();
+</script>
+</body>
+</html>
