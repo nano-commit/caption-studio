@@ -35,6 +35,10 @@ button.small{padding:4px 12px;font-size:13px;background:#e7ebff;color:var(--blue
 .chips span{display:inline-block;background:#e7ebff;color:var(--blue);border-radius:99px;padding:3px 12px;margin:0 6px 6px 0;font-size:14px}
 .note{font-size:13px;color:var(--mute)}
 a{color:var(--blue)}
+.item .head label{display:flex;align-items:center;gap:10px;margin:0;cursor:pointer}
+.item .head input{width:20px;height:20px;accent-color:var(--blue);flex:none}
+.item.on{border-color:var(--blue);background:#f1f3ff}
+#bar{background:#fff;position:sticky;bottom:10px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -64,6 +68,10 @@ a{color:var(--blue)}
 </section>
 
 <div id="out" hidden></div>
+<div id="bar" class="card" hidden>
+ <strong id="count">0 selected</strong>
+ <div><button class="small" id="all">Select all</button> <button class="small" id="none">Clear</button> <button id="pdf" disabled>Export as PDF</button></div>
+</div>
 <button id="key2" class="small">Change API key</button>
 </main>
 
@@ -173,7 +181,12 @@ function card(title){ const c = el("section", "", "card"); c.append(el("h2", tit
 function item(parent, label, text){
   const box = el("div", "", "item"), head = el("div", "", "head"), b = el("button", "Copy", "small");
   b.onclick = async () => { try{ await navigator.clipboard.writeText(text); b.textContent = "Copied"; }catch{ b.textContent = "Select and copy"; } setTimeout(() => b.textContent = "Copy", 1500); };
-  head.append(el("span", label), b); box.append(head, el("pre", text)); parent.append(box);
+  const name = el("label"), tick = el("input");
+  tick.type = "checkbox"; tick.className = "pick";
+  tick.onchange = () => { box.classList.toggle("on", tick.checked); tally(); };
+  name.append(tick, el("span", label));
+  box.dataset.section = parent.querySelector("h2").textContent; box.dataset.label = label; box.dataset.text = text;
+  head.append(name, b); box.append(head, el("pre", text)); parent.append(box);
 }
 const list = a => Array.isArray(a) ? a.filter(x => typeof x === "string" && x.trim()) : [];
 const tags = a => list(a).map(t => "#" + t.replace(/[#\s]/g, "")).join(" ");
@@ -195,13 +208,13 @@ function trends(d){
 
 function show(d){
   $("out").replaceChildren(); $("out").hidden = false;
-  const a = card("What the video is about"); a.append(el("p", d.summary || ""));
+  const a = card("What the video is about"); item(a, "Summary", d.summary || "");
   if(d.spoken) a.append(el("p", "Said in the video: " + d.spoken, "note"));
-  const chips = el("div", "", "chips"); list(d.keywords).forEach(k => chips.append(el("span", k))); a.append(chips);
+  if(list(d.keywords).length) item(a, "Keywords", list(d.keywords).join(", "));
   const r = d.review || {}, rv = card("Make it stronger before posting");
   rv.append(el("p", "Opening score: " + (r.hook_score || "?") + "/10. " + (r.hook_reason || "")));
   list(r.stronger_hooks).forEach((h, n) => item(rv, "Stronger opening " + (n+1), h));
-  if(list(r.fixes).length){ const ol = el("ol"); list(r.fixes).forEach(f => ol.append(el("li", f))); rv.append(el("h2", "What to change"), ol); }
+  if(list(r.fixes).length) item(rv, "What to change", list(r.fixes).map((f, n) => (n+1) + ". " + f).join("\n"));
   if(r.cover_text) item(rv, "Cover / thumbnail text", r.cover_text);
   if(r.pinned_comment) item(rv, "Comment to pin", r.pinned_comment);
   trends(d);
@@ -213,10 +226,113 @@ function show(d){
   list(y.titles).forEach((t, n) => item(yt, "Title " + (n+1), t));
   item(yt, "Description", (y.description || "") + "\n\n" + tags(y.hashtags));
   item(yt, "Tags (paste into the Tags box)", list(y.tags).join(", "));
+  $("bar").hidden = false; tally();
 }
 
+const picks = () => [...document.querySelectorAll("#out input.pick")];
+function tally(){ const n = picks().filter(c => c.checked).length; $("count").textContent = n + " selected"; $("pdf").disabled = !n; }
+function setAll(v){ picks().forEach(c => { c.checked = v; c.onchange(); }); }
+$("all").onclick = () => setAll(true);
+$("none").onclick = () => setAll(false);
+
+/* A4 pages are drawn on canvas, so Hindi, Gujarati and emoji come out correctly with no outside library */
+const PW = 1240, PH = 1754, M = 96, FONT = '"Segoe UI", "Nirmala UI", "Noto Sans", system-ui, sans-serif';
+const chars = t => typeof Intl.Segmenter === "function" ? [...new Intl.Segmenter().segment(t)].map(x => x.segment) : Array.from(t);
+function wrap(ctx, text, width){
+  const out = [];
+  for(const para of text.split("\n")){
+    let line = "";
+    for(const word of para.split(" ")){
+      const next = line ? line + " " + word : word;
+      if(ctx.measureText(next).width <= width){ line = next; continue; }
+      if(line) out.push(line);
+      line = "";
+      for(const ch of chars(word)){
+        if(ctx.measureText(line + ch).width > width){ out.push(line); line = ch; } else line += ch;
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+function pages(items, title){
+  const all = []; let ctx, y;
+  function page(){
+    const c = document.createElement("canvas"); c.width = PW; c.height = PH; ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, PW, PH);
+    ctx.fillStyle = "#1e3cd7"; ctx.fillRect(0, 0, PW, 16);
+    all.push(c); y = M;
+  }
+  function write(text, size, color, weight, gap, indent = 0){
+    const font = weight + " " + size + "px " + FONT; ctx.font = font;
+    for(const line of wrap(ctx, text, PW - M*2 - indent)){
+      if(y + size*1.5 > PH - M) page();
+      ctx.font = font; ctx.fillStyle = color; ctx.textBaseline = "top"; ctx.fillText(line, M + indent, y);
+      y += size * 1.5;
+    }
+    y += gap;
+  }
+  page();
+  write("nanocommit", 52, "#1e3cd7", 700, 0);
+  write("Post kit: " + title, 28, "#0b0d28", 600, 0);
+  write(new Date().toLocaleDateString("en-GB", {day:"numeric", month:"long", year:"numeric"}), 22, "#626783", 400, 30);
+  let section = "";
+  for(const it of items){
+    if(it.section !== section){
+      section = it.section;
+      if(y > PH - M - 220) page();
+      y += 14; write(section.toUpperCase(), 30, "#1e3cd7", 700, 4);
+      ctx.fillStyle = "#dfe3f5"; ctx.fillRect(M, y, PW - M*2, 3); y += 22;
+    }
+    if(y > PH - M - 130) page();
+    write(it.label, 23, "#626783", 600, 4);
+    write(it.text, 27, "#0b0d28", 400, 28, 20);
+  }
+  all.forEach((c, n) => {
+    const x = c.getContext("2d"); x.font = "20px " + FONT; x.fillStyle = "#626783"; x.textAlign = "right"; x.textBaseline = "top";
+    x.fillText("Page " + (n+1) + " of " + all.length, PW - M, PH - 60);
+  });
+  return all;
+}
+
+/* smallest possible PDF: one full-page JPEG per page */
+function pdfBlob(canvases){
+  const parts = [], offsets = [], enc = new TextEncoder(); let size = 0;
+  const add = d => { const b = typeof d === "string" ? enc.encode(d) : d; parts.push(b); size += b.length; };
+  const obj = (id, body, stream) => {
+    offsets[id] = size; add(id + " 0 obj\n" + body + "\n");
+    if(stream){ add("stream\n"); add(stream); add("\nendstream\n"); }
+    add("endobj\n");
+  };
+  add("%PDF-1.4\n");
+  const kids = canvases.map((_, i) => (3 + i*3) + " 0 R").join(" ");
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, "<< /Type /Pages /Kids [" + kids + "] /Count " + canvases.length + " >>");
+  canvases.forEach((c, i) => {
+    const pg = 3 + i*3, content = pg + 1, img = pg + 2;
+    const jpg = Uint8Array.from(atob(c.toDataURL("image/jpeg", .92).split(",")[1]), ch => ch.charCodeAt(0));
+    const draw = "q 595 0 0 842 0 0 cm /I Do Q";
+    obj(pg, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /I " + img + " 0 R >> >> /Contents " + content + " 0 R >>");
+    obj(content, "<< /Length " + draw.length + " >>", draw);
+    obj(img, "<< /Type /XObject /Subtype /Image /Width " + PW + " /Height " + PH + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " + jpg.length + " >>", jpg);
+  });
+  const xref = size, count = 3 + canvases.length*3;
+  add("xref\n0 " + count + "\n0000000000 65535 f \n");
+  for(let i = 1; i < count; i++) add(String(offsets[i]).padStart(10, "0") + " 00000 n \n");
+  add("trailer\n<< /Size " + count + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF");
+  return new Blob(parts, {type: "application/pdf"});
+}
+
+$("pdf").onclick = () => {
+  const items = picks().filter(c => c.checked).map(c => c.closest(".item").dataset);
+  const title = video ? video.name.replace(/\.[^.]+$/, "") : "video";
+  const a = el("a"); a.href = URL.createObjectURL(pdfBlob(pages(items, title))); a.download = "nanocommit-" + title + ".pdf";
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+};
+
 $("go").onclick = async () => {
-  $("go").disabled = true; $("out").hidden = true;
+  $("go").disabled = true; $("out").hidden = true; $("bar").hidden = true;
   try{
     say("Taking frames from the video..."); const clip = await frames(video);
     say("Reading the audio..."); const wav = await audio(video);
